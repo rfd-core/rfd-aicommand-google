@@ -1,0 +1,282 @@
+{
+  "entities": {
+    "AgentRun": {
+      "title": "AgentRun",
+      "description": "Persisted execution log, structured output, and operator approval record for a single worker agent or chained Revenue Coordinator pipeline run.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the authorized operator who initiated the run.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the authorized operator (antownwilliams1978@gmail.com).",
+          "maxLength": 254
+        },
+        "agentName": {
+          "type": "string",
+          "description": "Canonical worker agent or pipeline identifier.",
+          "enum": [
+            "dtfVisualDirectorAgent",
+            "sovereignConversionAgent",
+            "revenueCoordinatorAgent",
+            "layer2ProductAgent",
+            "strategicArchitectAgent",
+            "web3OpsAgent",
+            "mediaBroadcastAgent",
+            "archivesKeeperAgent",
+            "revenuePipeline"
+          ],
+          "maxLength": 64
+        },
+        "mode": {
+          "type": "string",
+          "description": "Execution mode: single worker or chained pipeline.",
+          "enum": ["single", "pipeline"],
+          "maxLength": 16
+        },
+        "prompt": {
+          "type": "string",
+          "description": "Operator brief or directive submitted to the agent.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "status": {
+          "type": "string",
+          "description": "Approval workflow state for the generated output.",
+          "enum": ["pending_approval", "approved", "rejected"],
+          "maxLength": 32
+        },
+        "summary": {
+          "type": "string",
+          "description": "Concise executive summary returned by the agent.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "output": {
+          "type": "object",
+          "description": "Structured JSON payload produced by the worker agent or pipeline."
+        },
+        "steps": {
+          "type": "array",
+          "description": "Bounded list of chained step artifacts (max 10 steps) for pipeline runs."
+        },
+        "firewallPassed": {
+          "type": "boolean",
+          "description": "Result of Layer 3 Zero-Firewall-Leak compliance verification."
+        },
+        "reviewNotes": {
+          "type": "string",
+          "description": "Optional operator approval or rejection notes.",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the run record was persisted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the run record was last modified."
+        }
+      },
+      "required": [
+        "ownerId",
+        "ownerEmail",
+        "agentName",
+        "mode",
+        "prompt",
+        "status",
+        "summary",
+        "output",
+        "firewallPassed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ApprovalDecision": {
+      "title": "ApprovalDecision",
+      "description": "Immutable operator sign-off or rejection decision linked to an AgentRun document.",
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "description": "Referenced AgentRun document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operatorId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the approving operator.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operatorEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the operator.",
+          "maxLength": 254
+        },
+        "decision": {
+          "type": "string",
+          "description": "Final operator approval decision.",
+          "enum": ["approved", "rejected"],
+          "maxLength": 16
+        },
+        "notes": {
+          "type": "string",
+          "description": "Operator review notes.",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the decision was recorded."
+        }
+      },
+      "required": [
+        "runId",
+        "operatorId",
+        "operatorEmail",
+        "decision",
+        "createdAt"
+      ]
+    },
+    "AgentTelemetry": {
+      "title": "AgentTelemetry",
+      "description": "Execution telemetry entry tracking request latency, success state, Gemini token usage, and Layer 3 firewall compliance.",
+      "type": "object",
+      "properties": {
+        "operatorId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the operator who initiated the run.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operatorEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the operator.",
+          "maxLength": 254
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Registered agent identifier.",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9._\\-]+$"
+        },
+        "nodeName": {
+          "type": "string",
+          "description": "Emitting cloud node name.",
+          "maxLength": 120
+        },
+        "model": {
+          "type": "string",
+          "description": "Model alias used for execution.",
+          "maxLength": 80
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Execution latency in milliseconds."
+        },
+        "promptTokens": {
+          "type": "integer",
+          "description": "Prompt token count."
+        },
+        "completionTokens": {
+          "type": "integer",
+          "description": "Completion token count."
+        },
+        "totalTokens": {
+          "type": "integer",
+          "description": "Total token count."
+        },
+        "success": {
+          "type": "boolean",
+          "description": "Whether the execution succeeded."
+        },
+        "firewallPassed": {
+          "type": "boolean",
+          "description": "Whether the output passed Layer 3 firewall checks."
+        },
+        "firewallFlags": {
+          "type": "array",
+          "description": "Optional bounded list of Layer 3 firewall flags (max 20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when telemetry was recorded."
+        }
+      },
+      "required": [
+        "operatorId",
+        "operatorEmail",
+        "agentId",
+        "nodeName",
+        "model",
+        "durationMs",
+        "promptTokens",
+        "completionTokens",
+        "totalTokens",
+        "success",
+        "firewallPassed",
+        "createdAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted operator admin membership record.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified administrator email address.",
+          "maxLength": 254
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/agentRuns/{runId}": {
+      "schema": { "$ref": "#/entities/AgentRun" },
+      "description": "Operator-exclusive history of headless agent executions and chained pipeline runs awaiting or holding approval."
+    },
+    "/agentRuns/{runId}/approvalDecisions/{decisionId}": {
+      "schema": { "$ref": "#/entities/ApprovalDecision" },
+      "description": "Subcollection of immutable operator approval decisions bound to a parent AgentRun document."
+    },
+    "/approvalDecisions/{decisionId}": {
+      "schema": { "$ref": "#/entities/ApprovalDecision" },
+      "description": "Top-level operator approval decision ledger strictly restricted to the authorized operator."
+    },
+    "/telemetry/{telemetryId}": {
+      "schema": { "$ref": "#/entities/AgentTelemetry" },
+      "description": "Operator-exclusive agent performance telemetry (latency, success rate, token usage, and firewall compliance)."
+    },
+    "/agentTelemetry/{telemetryId}": {
+      "schema": { "$ref": "#/entities/AgentTelemetry" },
+      "description": "Alias operator-exclusive telemetry collection for agent latency, token usage, and audit metrics."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Trusted operator admin record keyed by Firebase Auth UID."
+    }
+  }
+}

@@ -1,0 +1,357 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Reusable Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Strict Single-Operator Gate: exclusively antownwilliams1978@gmail.com with verified email
+    function isAuthorizedOperator() {
+      return request.auth != null
+        && request.auth.token.email == 'antownwilliams1978@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    // Pillar 2: Validation Blueprint for AgentRun
+    function isValidAgentRun(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'ownerEmail',
+        'agentName',
+        'mode',
+        'prompt',
+        'status',
+        'summary',
+        'output',
+        'firewallPassed',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId',
+        'ownerEmail',
+        'agentName',
+        'mode',
+        'prompt',
+        'status',
+        'summary',
+        'output',
+        'steps',
+        'firewallPassed',
+        'reviewNotes',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.ownerId is string
+      && data.ownerId.size() >= 1
+      && data.ownerId.size() <= 128
+      && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.ownerId == request.auth.uid
+      && data.ownerEmail is string
+      && data.ownerEmail.size() >= 3
+      && data.ownerEmail.size() <= 254
+      && data.ownerEmail == 'antownwilliams1978@gmail.com'
+      && data.agentName is string
+      && data.agentName.size() <= 64
+      && data.agentName in [
+        'dtfVisualDirectorAgent',
+        'sovereignConversionAgent',
+        'revenueCoordinatorAgent',
+        'layer2ProductAgent',
+        'strategicArchitectAgent',
+        'web3OpsAgent',
+        'mediaBroadcastAgent',
+        'archivesKeeperAgent',
+        'revenuePipeline'
+      ]
+      && data.mode is string
+      && data.mode.size() <= 16
+      && data.mode in ['single', 'pipeline']
+      && data.prompt is string
+      && data.prompt.size() >= 1
+      && data.prompt.size() <= 2000
+      && data.status is string
+      && data.status.size() <= 32
+      && data.status in ['pending_approval', 'approved', 'rejected']
+      && data.summary is string
+      && data.summary.size() >= 1
+      && data.summary.size() <= 1000
+      && data.output is map
+      && data.firewallPassed is bool
+      && (!('steps' in data) || (
+        data.steps is list
+        && data.steps.size() <= 10
+        && (data.steps.size() == 0 || data.steps[0] is map)
+      ))
+      && (!('reviewNotes' in data) || (
+        data.reviewNotes is string && data.reviewNotes.size() <= 1000
+      ))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Pillar 2: Validation Blueprint for ApprovalDecision
+    function isValidApprovalDecision(data) {
+      return data.keys().hasAll([
+        'runId',
+        'operatorId',
+        'operatorEmail',
+        'decision',
+        'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'runId',
+        'operatorId',
+        'operatorEmail',
+        'decision',
+        'notes',
+        'createdAt'
+      ])
+      && isValidId(data.runId)
+      && data.operatorId is string
+      && data.operatorId.size() >= 1
+      && data.operatorId.size() <= 128
+      && data.operatorId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.operatorId == request.auth.uid
+      && data.operatorEmail is string
+      && data.operatorEmail.size() >= 3
+      && data.operatorEmail.size() <= 254
+      && data.operatorEmail == 'antownwilliams1978@gmail.com'
+      && data.decision is string
+      && data.decision.size() <= 16
+      && data.decision in ['approved', 'rejected']
+      && (!('notes' in data) || (
+        data.notes is string && data.notes.size() <= 1000
+      ))
+      && data.createdAt is timestamp;
+    }
+
+    // Pillar 2: Validation Blueprint for AgentTelemetry
+    function isValidTelemetryEvent(data) {
+      return data.keys().hasAll([
+        'operatorId',
+        'operatorEmail',
+        'agentId',
+        'nodeName',
+        'model',
+        'durationMs',
+        'promptTokens',
+        'completionTokens',
+        'totalTokens',
+        'success',
+        'firewallPassed',
+        'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'operatorId',
+        'operatorEmail',
+        'agentId',
+        'nodeName',
+        'model',
+        'durationMs',
+        'promptTokens',
+        'completionTokens',
+        'totalTokens',
+        'success',
+        'firewallPassed',
+        'firewallFlags',
+        'createdAt'
+      ])
+      && data.operatorId is string
+      && data.operatorId.size() >= 1
+      && data.operatorId.size() <= 128
+      && data.operatorId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.operatorId == request.auth.uid
+      && data.operatorEmail is string
+      && data.operatorEmail.size() >= 3
+      && data.operatorEmail.size() <= 254
+      && data.operatorEmail == 'antownwilliams1978@gmail.com'
+      && data.agentId is string
+      && data.agentId.size() >= 2
+      && data.agentId.size() <= 80
+      && data.agentId.matches('^[a-zA-Z0-9._\\-]+$')
+      && data.nodeName is string
+      && data.nodeName.size() >= 1
+      && data.nodeName.size() <= 120
+      && data.model is string
+      && data.model.size() >= 1
+      && data.model.size() <= 80
+      && data.durationMs is int
+      && data.durationMs >= 0
+      && data.durationMs <= 600000
+      && data.promptTokens is int
+      && data.promptTokens >= 0
+      && data.completionTokens is int
+      && data.completionTokens >= 0
+      && data.totalTokens is int
+      && data.totalTokens >= 0
+      && data.success is bool
+      && data.firewallPassed is bool
+      && (!('firewallFlags' in data) || (
+        data.firewallFlags is list
+        && data.firewallFlags.size() <= 20
+        && (data.firewallFlags.size() == 0 || data.firewallFlags[0] is string)
+      ))
+      && data.createdAt is timestamp;
+    }
+
+    // Pillar 2: Validation Blueprint for AdminUser
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt'])
+      && data.keys().hasOnly(['email', 'role', 'createdAt'])
+      && data.email is string
+      && data.email.size() >= 3
+      && data.email.size() <= 254
+      && data.email == 'antownwilliams1978@gmail.com'
+      && data.role is string
+      && data.role.size() <= 16
+      && data.role == 'admin'
+      && data.createdAt is timestamp;
+    }
+
+    // Collection: /agentRuns/{runId}
+    match /agentRuns/{runId} {
+      allow get: if isAuthorizedOperator() && isValidId(runId);
+
+      // Pillar 8: Operator-locked list query with ZERO get()/exists() calls
+      allow list: if isAuthorizedOperator();
+
+      allow create: if isAuthorizedOperator()
+        && isValidId(runId)
+        && isValidAgentRun(incoming())
+        && incoming().status == 'pending_approval'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Pillar 4: Action-Based Update Pattern strictly scoped to approval decision fields
+      allow update: if isAuthorizedOperator()
+        && isValidId(runId)
+        && isValidAgentRun(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().ownerEmail == existing().ownerEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Initial approval or rejection from pending_approval
+          (
+            existing().status == 'pending_approval'
+            && incoming().status in ['approved', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNotes', 'updatedAt'])
+          )
+          ||
+          // Action 2: Authorized operator terminal-state override / review revision
+          (
+            existing().status in ['approved', 'rejected']
+            && incoming().status in ['pending_approval', 'approved', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNotes', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAuthorizedOperator() && isValidId(runId);
+
+      // Subcollection: /agentRuns/{runId}/approvalDecisions/{decisionId}
+      match /approvalDecisions/{decisionId} {
+        allow get: if isAuthorizedOperator()
+          && isValidId(runId)
+          && isValidId(decisionId)
+          && exists(/databases/$(database)/documents/agentRuns/$(runId));
+
+        allow list: if isAuthorizedOperator() && isValidId(runId);
+
+        allow create: if isAuthorizedOperator()
+          && isValidId(runId)
+          && isValidId(decisionId)
+          && isValidApprovalDecision(incoming())
+          && incoming().runId == runId
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/agentRuns/$(runId));
+
+        allow update: if false;
+
+        allow delete: if isAuthorizedOperator()
+          && isValidId(runId)
+          && isValidId(decisionId);
+      }
+    }
+
+    // Collection: /approvalDecisions/{decisionId}
+    match /approvalDecisions/{decisionId} {
+      allow get: if isAuthorizedOperator() && isValidId(decisionId);
+
+      allow list: if isAuthorizedOperator();
+
+      allow create: if isAuthorizedOperator()
+        && isValidId(decisionId)
+        && isValidApprovalDecision(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/agentRuns/$(incoming().runId));
+
+      allow update: if false;
+
+      allow delete: if isAuthorizedOperator() && isValidId(decisionId);
+    }
+
+    // Collection: /telemetry/{telemetryId}
+    match /telemetry/{telemetryId} {
+      allow get: if isAuthorizedOperator() && isValidId(telemetryId);
+
+      allow list: if isAuthorizedOperator();
+
+      allow create: if isAuthorizedOperator()
+        && isValidId(telemetryId)
+        && isValidTelemetryEvent(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isAuthorizedOperator() && isValidId(telemetryId);
+    }
+
+    // Collection: /agentTelemetry/{telemetryId}
+    match /agentTelemetry/{telemetryId} {
+      allow get: if isAuthorizedOperator() && isValidId(telemetryId);
+
+      allow list: if isAuthorizedOperator();
+
+      allow create: if isAuthorizedOperator()
+        && isValidId(telemetryId)
+        && isValidTelemetryEvent(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isAuthorizedOperator() && isValidId(telemetryId);
+    }
+
+    // Collection: /admins/{adminId}
+    match /admins/{adminId} {
+      allow get: if isAuthorizedOperator() && isValidId(adminId);
+
+      allow list: if false;
+
+      allow create: if isAuthorizedOperator()
+        && isValidId(adminId)
+        && isValidAdminUser(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isAuthorizedOperator() && isValidId(adminId);
+    }
+  }
+}

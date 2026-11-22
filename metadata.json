@@ -1,0 +1,6 @@
+{
+  "name": "Red Feather Dynasty",
+  "description": "Phygital storefront and conversion copy studio for CCR LLC and Red Feather Dynasty (redfeatherdynasty.com), uniting The First 144 practical sovereignty guide with heavyweight DTF apparel and dual-rail Polygon USDC settlement.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
