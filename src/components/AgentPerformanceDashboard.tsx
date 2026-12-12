@@ -16,7 +16,6 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
-import { auth, User } from '../lib/firebase';
 
 export type MetricsWindow = '1h' | '24h' | '7d' | '30d' | 'all';
 export type RoutingTier = 'RFD_CLOUD_CORE' | 'OVH_BAREMETAL' | 'WEB3_IPFS_NODE';
@@ -109,7 +108,7 @@ interface AdminMetricsResponse {
 }
 
 export interface AgentPerformanceDashboardProps {
-  user?: User | null;
+  user?: unknown;
   onOpenExecution?: (workerModule: string) => void;
 }
 
@@ -221,66 +220,58 @@ function getReliabilityMeta(successRate: number | null): {
 }
 
 export function AgentPerformanceDashboard({
-  user,
   onOpenExecution,
 }: AgentPerformanceDashboardProps) {
-  const activeUser = user ?? auth.currentUser;
-
   const [timeWindow, setTimeWindow] = useState<MetricsWindow>('all');
   const [tierFilter, setTierFilter] = useState<TierFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(false);
-
   const [overview, setOverview] = useState<PerformanceOverview | null>(null);
   const [agents, setAgents] = useState<AgentPerformanceSummary[]>([]);
   const [recentEvents, setRecentEvents] = useState<AgentExecutionEvent[]>([]);
-  const [verifiedOperatorEmail, setVerifiedOperatorEmail] = useState<string>('');
-
+  const [verifiedOperatorEmail, setVerifiedOperatorEmail] = useState<string>(
+    'command@redfeatherdynasty.com'
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [hoveredPointIdx, setHoveredPointIdx] = useState<number | null>(null);
-
   const [probingAgentId, setProbingAgentId] = useState<string | null>(null);
   const [probeMessage, setProbeMessage] = useState<string>('');
-
   const [sortKey, setSortKey] = useState<SortKey>('totalRequests');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
-  const getAuthHeaders = useCallback(async () => {
-    const current = activeUser ?? auth.currentUser;
-    if (!current) {
-      throw new Error(
-        'Sign in with your verified Google operator account to query authenticated performance telemetry.'
-      );
-    }
-    const token = await current.getIdToken();
-    return {
+  const getSovereignHeaders = useCallback(() => {
+    const agentSecret = import.meta.env.VITE_RFD_AGENT_SECRET as string | undefined;
+    const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
     };
-  }, [activeUser]);
+    if (agentSecret) {
+      headers['X-RFD-Agent-Secret'] = agentSecret;
+    }
+    return headers;
+  }, []);
 
   const fetchMetrics = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true);
       setError('');
       try {
-        const headers = await getAuthHeaders();
-        const res = await fetch(`/api/admin/metrics?window=${encodeURIComponent(timeWindow)}`, {
-          headers,
-        });
+        const headers = getSovereignHeaders();
+        const res = await fetch(
+          `/api/admin/metrics?window=${encodeURIComponent(timeWindow)}`,
+          { headers }
+        );
         const data = (await res.json()) as AdminMetricsResponse;
         if (!res.ok || !data.ok || !data.overview || !Array.isArray(data.agents)) {
           throw new Error(
             data.error || 'Failed to load performance telemetry from /api/admin/metrics.'
           );
         }
-
         setOverview(data.overview);
         setAgents(data.agents);
         setRecentEvents(data.recentEvents ?? []);
-        setVerifiedOperatorEmail(data.operator?.email ?? activeUser?.email ?? '');
+        setVerifiedOperatorEmail(data.operator?.email ?? 'command@redfeatherdynasty.com');
         setSelectedAgentId((prev) => {
           if (prev && data.agents!.some((a) => a.agentId === prev)) return prev;
           const withRuns = data.agents!.find((a) => a.totalRequests > 0);
@@ -292,7 +283,7 @@ export function AgentPerformanceDashboard({
         if (!silent) setLoading(false);
       }
     },
-    [getAuthHeaders, timeWindow, activeUser?.email]
+    [getSovereignHeaders, timeWindow]
   );
 
   useEffect(() => {
@@ -312,17 +303,18 @@ export function AgentPerformanceDashboard({
     setProbeMessage('');
     setError('');
     try {
-      const headers = await getAuthHeaders();
+      const headers = getSovereignHeaders();
       const prompt =
         PROBE_PROMPTS[agent.workerModule] ??
         `Execute a concise Layer 3 commercial verification check for ${agent.agentName} via ${agent.domainScope}.`;
-
-      const res = await fetch(`/api/agents/${encodeURIComponent(agent.workerModule)}/run`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ prompt }),
-      });
-
+      const res = await fetch(
+        `/api/agents/${encodeURIComponent(agent.workerModule)}/run`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ prompt }),
+        }
+      );
       const payload = (await res.json()) as {
         ok: boolean;
         error?: string;
@@ -331,15 +323,13 @@ export function AgentPerformanceDashboard({
           model?: string;
         };
       };
-
       await fetchMetrics(true);
-
       if (!res.ok || !payload.ok) {
         throw new Error(
-          payload.error || `Diagnostic probe failed for ${agent.agentName} (recorded in telemetry).`
+          payload.error ||
+            `Diagnostic probe failed for ${agent.agentName} (recorded in telemetry).`
         );
       }
-
       const latencyLabel = payload.result?.durationMs
         ? formatLatency(payload.result.durationMs)
         : 'completed';
@@ -348,9 +338,7 @@ export function AgentPerformanceDashboard({
         `Live probe succeeded for ${agent.agentName} (${latencyLabel}) — telemetry refreshed.`
       );
       window.setTimeout(() => {
-        setProbeMessage((prev) =>
-          prev.includes(agent.agentName) ? '' : prev
-        );
+        setProbeMessage((prev) => (prev.includes(agent.agentName) ? '' : prev));
       }, 4500);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -449,10 +437,7 @@ export function AgentPerformanceDashboard({
   const hasAnyRuns = (overview?.totalRequests ?? 0) > 0;
 
   return (
-    <section
-      className="space-y-6"
-      aria-label="Agent Performance Telemetry Dashboard"
-    >
+    <section className="space-y-6" aria-label="Agent Performance Telemetry Dashboard">
       {/* Control Toolbar */}
       <div className="bg-white border border-[#E5E1DA] rounded-lg p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -461,7 +446,7 @@ export function AgentPerformanceDashboard({
               Agent Performance &amp; Token Telemetry
             </h2>
             <p className="text-xs text-[#57534E]">
-              Authenticated via Firebase ID token (<span className="font-mono">GET /api/admin/metrics</span>)
+              Sovereign Direct Telemetry (<span className="font-mono">GET /api/admin/metrics</span>)
               {verifiedOperatorEmail && (
                 <>
                   {' '}
@@ -633,7 +618,7 @@ export function AgentPerformanceDashboard({
         </div>
       ) : (
         <>
-          {/* Fleet KPI Strip (Single Elevation, Hairline Dividers) */}
+          {/* Fleet KPI Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 bg-white border border-[#E5E1DA] rounded-lg divide-y sm:divide-y-0 sm:divide-x divide-[#E5E1DA]">
             <div className="p-5 space-y-1">
               <span className="text-xs font-medium text-[#57534E] block">
@@ -641,7 +626,8 @@ export function AgentPerformanceDashboard({
               </span>
               <div className="flex items-baseline gap-2">
                 <span className="font-mono text-2xl font-semibold text-[#161514] tabular-nums">
-                  {overview?.fleetSuccessRate !== null && overview?.fleetSuccessRate !== undefined
+                  {overview?.fleetSuccessRate !== null &&
+                  overview?.fleetSuccessRate !== undefined
                     ? `${overview.fleetSuccessRate.toFixed(1)}%`
                     : '—'}
                 </span>
@@ -707,7 +693,7 @@ export function AgentPerformanceDashboard({
             </div>
           </div>
 
-          {/* Empty Telemetry Guidance Banner (Actionable, No Fake Numbers) */}
+          {/* Empty Telemetry Guidance Banner */}
           {!hasAnyRuns && firstProbeTarget && (
             <div className="bg-white border border-[#E5E1DA] rounded-lg p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="space-y-1">
@@ -715,9 +701,9 @@ export function AgentPerformanceDashboard({
                   Awaiting live execution telemetry in this time window
                 </h3>
                 <p className="text-xs text-[#57534E] max-w-2xl leading-relaxed">
-                  All {overview?.registeredAgents ?? 8} registered Red Feather Dynasty agents are
-                  instrumented and ready. Run any worker or chained pipeline from the Execution tab,
-                  or trigger a live authenticated diagnostic probe below to capture real Gemini
+                  All {overview?.registeredAgents ?? 8} registered Red Feather Dynasty agents
+                  are instrumented and ready. Run any worker or chained pipeline from the
+                  Execution tab, or trigger a live diagnostic probe below to capture real Gemini
                   latency and token metrics.
                 </p>
               </div>
@@ -726,851 +712,4 @@ export function AgentPerformanceDashboard({
                   type="button"
                   disabled={probingAgentId !== null}
                   onClick={() => void handleRunLiveProbe(firstProbeTarget)}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#9E1B24] hover:bg-[#84151D] disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {probingAgentId === firstProbeTarget.agentId ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Probing {firstProbeTarget.agentName}...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-3.5 h-3.5" />
-                      <span>Run Live Diagnostic Probe</span>
-                    </>
-                  )}
-                </button>
-                {onOpenExecution && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenExecution(firstProbeTarget.workerModule)}
-                    className="px-3.5 py-2 text-xs font-semibold text-[#44403C] bg-[#F7F5F2] border border-[#D6D3CD] hover:border-[#161514] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Open Execution Console
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Primary Visualization Row: Latency Comparison + Token Usage Breakdown */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-            {/* Chart 1: Request Latency (Avg Bar + P95 Tail Marker) */}
-            <article className="bg-white border border-[#E5E1DA] rounded-lg p-6 flex flex-col justify-between space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#161514]">
-                    Request Latency by Registered Agent
-                  </h3>
-                  <p className="text-xs text-[#57534E] mt-0.5">
-                    Mean execution latency (charcoal bar) with P95 tail indicator (crimson mark)
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 text-[11px] text-[#57534E]">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 bg-[#161514] rounded-xs inline-block" />
-                    Mean
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="w-1 h-3 bg-[#9E1B24] rounded-xs inline-block" />
-                    P95
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-2.5 flex-1">
-                {filteredAgents.map((agent) => {
-                  const isSelected = selectedAgent?.agentId === agent.agentId;
-                  const avgPct =
-                    agent.totalRequests > 0
-                      ? Math.min(100, (agent.avgLatencyMs / maxLatencyScale) * 100)
-                      : 0;
-                  const p95Pct =
-                    agent.totalRequests > 0
-                      ? Math.min(100, (agent.p95LatencyMs / maxLatencyScale) * 100)
-                      : 0;
-
-                  return (
-                    <button
-                      key={agent.agentId}
-                      type="button"
-                      onClick={() => setSelectedAgentId(agent.agentId)}
-                      className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#FDF8F8] border-[#9E1B24]/40'
-                          : 'bg-transparent border-transparent hover:bg-[#F7F5F2]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-3 text-xs mb-1.5">
-                        <span className="font-medium text-[#161514] truncate">
-                          {agent.agentName}
-                        </span>
-                        <span className="font-mono text-[11px] tabular-nums text-[#57534E] shrink-0">
-                          {agent.totalRequests > 0 ? (
-                            <>
-                              <span className="text-[#161514] font-semibold">
-                                {formatLatency(agent.avgLatencyMs)}
-                              </span>
-                              <span className="mx-1.5 text-[#A8A29E]">/</span>
-                              <span className="text-[#9E1B24]">
-                                P95 {formatLatency(agent.p95LatencyMs)}
-                              </span>
-                            </>
-                          ) : (
-                            'No runs'
-                          )}
-                        </span>
-                      </div>
-                      <div className="relative h-2.5 w-full bg-[#F0ECE4] rounded-xs overflow-visible">
-                        <div
-                          className="h-full bg-[#161514] rounded-xs transition-all duration-200"
-                          style={{ width: `${avgPct}%` }}
-                        />
-                        {agent.totalRequests > 0 && (
-                          <div
-                            title={`P95: ${formatLatency(agent.p95LatencyMs)}`}
-                            className="absolute top-[-2px] bottom-[-2px] w-1 bg-[#9E1B24] rounded-xs"
-                            style={{ left: `calc(${p95Pct}% - 2px)` }}
-                          />
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="pt-2 border-t border-[#F0ECE4] flex items-center justify-between text-[11px] font-mono tabular-nums text-[#78716C]">
-                <span>0 ms</span>
-                <span>{formatLatency(Math.round(maxLatencyScale / 2))}</span>
-                <span>{formatLatency(maxLatencyScale)}</span>
-              </div>
-            </article>
-
-            {/* Chart 2: Token Usage Breakdown (Prompt vs. Completion Stacked Bars) */}
-            <article className="bg-white border border-[#E5E1DA] rounded-lg p-6 flex flex-col justify-between space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#161514]">
-                    Token Usage by Registered Agent
-                  </h3>
-                  <p className="text-xs text-[#57534E] mt-0.5">
-                    Cumulative Gemini prompt vs. structured completion tokens
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 text-[11px] text-[#57534E]">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 bg-[#44403C] rounded-xs inline-block" />
-                    Prompt
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 bg-[#9E1B24] rounded-xs inline-block" />
-                    Completion
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-2.5 flex-1">
-                {filteredAgents.map((agent) => {
-                  const isSelected = selectedAgent?.agentId === agent.agentId;
-                  const promptPct =
-                    agent.totalTokens > 0
-                      ? Math.min(100, (agent.promptTokens / maxTokenScale) * 100)
-                      : 0;
-                  const completionPct =
-                    agent.totalTokens > 0
-                      ? Math.min(100 - promptPct, (agent.completionTokens / maxTokenScale) * 100)
-                      : 0;
-                  const fleetShare =
-                    overview && overview.totalTokens > 0
-                      ? ((agent.totalTokens / overview.totalTokens) * 100).toFixed(0)
-                      : null;
-
-                  return (
-                    <button
-                      key={agent.agentId}
-                      type="button"
-                      onClick={() => setSelectedAgentId(agent.agentId)}
-                      className={`w-full text-left px-3 py-2 rounded-md border transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#FDF8F8] border-[#9E1B24]/40'
-                          : 'bg-transparent border-transparent hover:bg-[#F7F5F2]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-3 text-xs mb-1.5">
-                        <span className="font-medium text-[#161514] truncate">
-                          {agent.agentName}
-                        </span>
-                        <span className="font-mono text-[11px] tabular-nums text-[#57534E] shrink-0">
-                          {agent.totalTokens > 0 ? (
-                            <>
-                              <span className="text-[#161514] font-semibold">
-                                {agent.totalTokens.toLocaleString()}
-                              </span>
-                              {fleetShare !== null && (
-                                <span className="text-[#78716C] ml-1.5">({fleetShare}%)</span>
-                              )}
-                            </>
-                          ) : (
-                            '0 tokens'
-                          )}
-                        </span>
-                      </div>
-                      <div className="h-2.5 w-full bg-[#F0ECE4] rounded-xs overflow-hidden flex">
-                        {promptPct > 0 && (
-                          <div
-                            title={`Prompt: ${agent.promptTokens.toLocaleString()} tokens`}
-                            className="h-full bg-[#44403C] transition-all duration-200"
-                            style={{ width: `${promptPct}%` }}
-                          />
-                        )}
-                        {completionPct > 0 && (
-                          <div
-                            title={`Completion: ${agent.completionTokens.toLocaleString()} tokens`}
-                            className="h-full bg-[#9E1B24] transition-all duration-200"
-                            style={{ width: `${completionPct}%` }}
-                          />
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="pt-2 border-t border-[#F0ECE4] flex items-center justify-between text-[11px] font-mono tabular-nums text-[#78716C]">
-                <span>0</span>
-                <span>{formatCompactNumber(Math.round(maxTokenScale / 2))} tokens</span>
-                <span>{formatCompactNumber(maxTokenScale)} tokens</span>
-              </div>
-            </article>
-          </div>
-
-          {/* Secondary Row: Reliability Success Rates + Selected Agent Latency Trend Inspector */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-            {/* Success Rate Reliability Panel */}
-            <article className="lg:col-span-5 bg-white border border-[#E5E1DA] rounded-lg p-6 space-y-4">
-              <div>
-                <h3 className="text-sm font-semibold text-[#161514]">
-                  Execution Success Rates
-                </h3>
-                <p className="text-xs text-[#57534E] mt-0.5">
-                  Reliability per registered worker with explicit status labels
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                {filteredAgents.map((agent) => {
-                  const meta = getReliabilityMeta(agent.successRate);
-                  const isSelected = selectedAgent?.agentId === agent.agentId;
-                  return (
-                    <button
-                      key={agent.agentId}
-                      type="button"
-                      onClick={() => setSelectedAgentId(agent.agentId)}
-                      className={`w-full text-left p-2.5 rounded-md border transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#FDF8F8] border-[#9E1B24]/40'
-                          : 'border-transparent hover:bg-[#F7F5F2]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs mb-1">
-                        <span className="font-medium text-[#161514] truncate">
-                          {agent.agentName}
-                        </span>
-                        <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums shrink-0">
-                          <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
-                          <span aria-hidden="true" className="text-[#D6D3CD]">
-                            ·
-                          </span>
-                          <span className="text-[#161514] font-semibold">
-                            {agent.successRate !== null ? `${agent.successRate.toFixed(1)}%` : '—'}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="h-1.5 w-full bg-[#F0ECE4] rounded-xs overflow-hidden">
-                        <div
-                          className={`h-full ${meta.barClass} transition-all duration-200`}
-                          style={{ width: `${agent.successRate ?? 0}%` }}
-                        />
-                      </div>
-                      <div className="mt-1 flex items-center justify-between text-[11px] font-mono tabular-nums text-[#78716C]">
-                        <span>
-                          {agent.successCount} succeeded · {agent.errorCount} failed
-                        </span>
-                        <span>{agent.nodeName}</span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </article>
-
-            {/* Selected Agent Drill-Down & Latency Sparkline */}
-            <article className="lg:col-span-7 bg-white border border-[#E5E1DA] rounded-lg p-6 flex flex-col justify-between space-y-5">
-              {selectedAgent ? (
-                <>
-                  <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#F0ECE4]">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#57534E]">
-                        <span className="font-mono text-[#9E1B24]">{selectedAgent.agentId}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{selectedAgent.nodeName}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{selectedAgent.primaryModel}</span>
-                      </div>
-                      <h3 className="text-base font-semibold text-[#161514]">
-                        {selectedAgent.agentName} — Execution Profile
-                      </h3>
-                      <p className="text-xs text-[#57534E] font-mono break-all">
-                        {selectedAgent.domainEndpoint}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        disabled={probingAgentId !== null}
-                        onClick={() => void handleRunLiveProbe(selectedAgent)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#9E1B24] hover:bg-[#84151D] disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        {probingAgentId === selectedAgent.agentId ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            <span>Probing...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-3.5 h-3.5" />
-                            <span>Run Live Probe</span>
-                          </>
-                        )}
-                      </button>
-                      {onOpenExecution && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenExecution(selectedAgent.workerModule)}
-                          className="px-3 py-2 text-xs font-semibold text-[#44403C] bg-[#F7F5F2] border border-[#D6D3CD] hover:border-[#161514] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          Open Worker
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Latency Percentile Ladder */}
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-[#F7F5F2] border border-[#E5E1DA] rounded-md p-3.5 text-xs">
-                    <div>
-                      <span className="text-[#78716C] block">Min</span>
-                      <span className="font-mono font-semibold text-[#161514] tabular-nums">
-                        {formatLatency(selectedAgent.minLatencyMs)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[#78716C] block">P50 Median</span>
-                      <span className="font-mono font-semibold text-[#161514] tabular-nums">
-                        {formatLatency(selectedAgent.p50LatencyMs)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[#78716C] block">Mean</span>
-                      <span className="font-mono font-semibold text-[#161514] tabular-nums">
-                        {formatLatency(selectedAgent.avgLatencyMs)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[#78716C] block">P95 Tail</span>
-                      <span className="font-mono font-semibold text-[#9E1B24] tabular-nums">
-                        {formatLatency(selectedAgent.p95LatencyMs)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[#78716C] block">Avg Tokens/Req</span>
-                      <span className="font-mono font-semibold text-[#161514] tabular-nums">
-                        {selectedAgent.avgTokensPerRequest.toLocaleString()}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Interactive SVG Latency Trend Sparkline */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-[#44403C]">
-                        Recent Request Latency Trend (Last {selectedAgent.latencySeries.length}{' '}
-                        Runs)
-                      </span>
-                      {hoveredPointIdx !== null && selectedAgent.latencySeries[hoveredPointIdx] ? (
-                        <span className="font-mono text-[11px] tabular-nums text-[#161514]">
-                          {formatLatency(selectedAgent.latencySeries[hoveredPointIdx].durationMs)} ·{' '}
-                          {selectedAgent.latencySeries[
-                            hoveredPointIdx
-                          ].totalTokens.toLocaleString()}{' '}
-                          tok ·{' '}
-                          {selectedAgent.latencySeries[hoveredPointIdx].success ? 'OK' : 'Error'}
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-[#78716C]">
-                          Hover points to inspect run latency &amp; tokens
-                        </span>
-                      )}
-                    </div>
-
-                    {selectedAgent.latencySeries.length === 0 ? (
-                      <div className="h-40 border border-dashed border-[#D6D3CD] rounded-md flex flex-col items-center justify-center text-center px-4 space-y-1.5">
-                        <Activity className="w-5 h-5 text-[#A8A29E]" aria-hidden="true" />
-                        <p className="text-xs font-medium text-[#57534E]">
-                          No latency samples recorded for {selectedAgent.agentName} yet.
-                        </p>
-                        <p className="text-[11px] text-[#78716C]">
-                          Click &ldquo;Run Live Probe&rdquo; above to capture real request latency
-                          and token telemetry.
-                        </p>
-                      </div>
-                    ) : (
-                      <LatencySparkline
-                        points={selectedAgent.latencySeries}
-                        hoveredIdx={hoveredPointIdx}
-                        onHover={setHoveredPointIdx}
-                      />
-                    )}
-                  </div>
-
-                  <div className="pt-3 border-t border-[#F0ECE4] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E]">
-                    <span>
-                      Domain Scope:{' '}
-                      <span className="font-mono text-[#161514]">{selectedAgent.domainScope}</span>
-                    </span>
-                    <span>
-                      Last Execution:{' '}
-                      <span className="font-mono tabular-nums text-[#161514]">
-                        {formatTimestamp(selectedAgent.lastExecutedAt)}
-                      </span>
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <div className="p-8 text-center text-xs text-[#57534E]">
-                  Select a registered agent to inspect its latency distribution and token profile.
-                </div>
-              )}
-            </article>
-          </div>
-
-          {/* High-Density Sortable Per-Agent Performance Table */}
-          <section className="bg-white border border-[#E5E1DA] rounded-lg overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#E5E1DA] flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-semibold text-[#161514]">
-                  All Registered Agents — Telemetry Breakdown
-                </h3>
-                <p className="text-xs text-[#57534E]">
-                  Showing {sortedAgents.length} of {agents.length} registered workers · Click any
-                  column header to sort
-                </p>
-              </div>
-              <span className="inline-flex items-center gap-1.5 text-xs text-[#57534E] font-mono tabular-nums">
-                <Layers className="w-3.5 h-3.5 text-[#78716C]" aria-hidden="true" />
-                Window: {WINDOW_OPTIONS.find((w) => w.value === timeWindow)?.label}
-              </span>
-            </div>
-
-            {sortedAgents.length === 0 ? (
-              <div className="p-10 text-center text-xs text-[#57534E]">
-                No registered agents match the current search or routing tier filter.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[980px] text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-[#E5E1DA] bg-[#F7F5F2] text-[#57534E]">
-                      <th className="py-2.5 px-4 font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('agentName')}
-                          className="inline-flex items-center hover:text-[#161514] cursor-pointer"
-                        >
-                          Agent &amp; Cloud Node
-                          {renderSortIcon('agentName')}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-3 font-semibold text-right">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('totalRequests')}
-                          className="inline-flex items-center hover:text-[#161514] cursor-pointer"
-                        >
-                          Reqs
-                          {renderSortIcon('totalRequests')}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-3 font-semibold text-right">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('successRate')}
-                          className="inline-flex items-center hover:text-[#161514] cursor-pointer"
-                        >
-                          Success Rate
-                          {renderSortIcon('successRate')}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-3 font-semibold text-right">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('avgLatencyMs')}
-                          className="inline-flex items-center hover:text-[#161514] cursor-pointer"
-                        >
-                          Avg Latency
-                          {renderSortIcon('avgLatencyMs')}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-3 font-semibold text-right">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('p95LatencyMs')}
-                          className="inline-flex items-center hover:text-[#161514] cursor-pointer"
-                        >
-                          P95 Latency
-                          {renderSortIcon('p95LatencyMs')}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-3 font-semibold text-right">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('promptTokens')}
-                          className="inline-flex items-center hover:text-[#161514] cursor-pointer"
-                        >
-                          Prompt Tok
-                          {renderSortIcon('promptTokens')}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-3 font-semibold text-right">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('completionTokens')}
-                          className="inline-flex items-center hover:text-[#161514] cursor-pointer"
-                        >
-                          Output Tok
-                          {renderSortIcon('completionTokens')}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-3 font-semibold text-right">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('totalTokens')}
-                          className="inline-flex items-center hover:text-[#161514] cursor-pointer"
-                        >
-                          Total Tokens
-                          {renderSortIcon('totalTokens')}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-3 font-semibold text-right">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('lastExecutedAt')}
-                          className="inline-flex items-center hover:text-[#161514] cursor-pointer"
-                        >
-                          Last Run
-                          {renderSortIcon('lastExecutedAt')}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-4 font-semibold text-right">Probe</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F0ECE4]">
-                    {sortedAgents.map((agent) => {
-                      const isSelected = selectedAgent?.agentId === agent.agentId;
-                      const rel = getReliabilityMeta(agent.successRate);
-                      const isProbing = probingAgentId === agent.agentId;
-
-                      return (
-                        <tr
-                          key={agent.agentId}
-                          onClick={() => setSelectedAgentId(agent.agentId)}
-                          className={`cursor-pointer transition-colors ${
-                            isSelected ? 'bg-[#FDF8F8]' : 'hover:bg-[#F7F5F2]/70'
-                          }`}
-                        >
-                          <td className="py-3 px-4">
-                            <div className="font-semibold text-[#161514]">{agent.agentName}</div>
-                            <div className="font-mono text-[11px] text-[#78716C]">
-                              {agent.nodeName} · {agent.environment}
-                            </div>
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#161514]">
-                            {agent.totalRequests.toLocaleString()}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                            <span className={`font-semibold ${rel.textClass}`}>
-                              {agent.successRate !== null
-                                ? `${agent.successRate.toFixed(1)}%`
-                                : '—'}
-                            </span>
-                            <span className="text-[#78716C] ml-1.5 text-[11px]">{rel.label}</span>
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#161514]">
-                            {formatLatency(agent.avgLatencyMs)}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#9E1B24]">
-                            {formatLatency(agent.p95LatencyMs)}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#57534E]">
-                            {agent.promptTokens.toLocaleString()}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#57534E]">
-                            {agent.completionTokens.toLocaleString()}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#161514]">
-                            {agent.totalTokens.toLocaleString()}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono text-[11px] tabular-nums text-[#57534E] whitespace-nowrap">
-                            {formatTimestamp(agent.lastExecutedAt)}
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              disabled={probingAgentId !== null}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleRunLiveProbe(agent);
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#161514] bg-white border border-[#D6D3CD] hover:border-[#9E1B24] hover:text-[#9E1B24] disabled:opacity-50 rounded transition-colors cursor-pointer"
-                            >
-                              {isProbing ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <Play className="w-3 h-3" />
-                              )}
-                              <span>{isProbing ? 'Running' : 'Probe'}</span>
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          {/* Recent Execution Events Stream */}
-          {recentEvents.length > 0 && (
-            <section className="bg-white border border-[#E5E1DA] rounded-lg overflow-hidden">
-              <div className="px-6 py-4 border-b border-[#E5E1DA] flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#161514]">
-                    Recent Authenticated Execution Log
-                  </h3>
-                  <p className="text-xs text-[#57534E]">
-                    Latest {recentEvents.length} server-instrumented worker invocations
-                  </p>
-                </div>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[780px] text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-[#E5E1DA] bg-[#F7F5F2] text-[#57534E]">
-                      <th className="py-2.5 px-4 font-semibold">Timestamp</th>
-                      <th className="py-2.5 px-4 font-semibold">Agent</th>
-                      <th className="py-2.5 px-4 font-semibold">Model</th>
-                      <th className="py-2.5 px-4 font-semibold">Outcome</th>
-                      <th className="py-2.5 px-4 font-semibold">Firewall</th>
-                      <th className="py-2.5 px-4 font-semibold text-right">Latency</th>
-                      <th className="py-2.5 px-4 font-semibold text-right">Prompt / Output</th>
-                      <th className="py-2.5 px-4 font-semibold text-right">Total Tokens</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F0ECE4]">
-                    {recentEvents.slice(0, 15).map((evt) => (
-                      <tr key={evt.id} className="hover:bg-[#F7F5F2]/60">
-                        <td className="py-2.5 px-4 font-mono text-[11px] tabular-nums text-[#57534E] whitespace-nowrap">
-                          {formatTimestamp(evt.timestamp)}
-                        </td>
-                        <td className="py-2.5 px-4 font-medium text-[#161514] whitespace-nowrap">
-                          {evt.agentName}
-                        </td>
-                        <td className="py-2.5 px-4 font-mono text-[11px] text-[#57534E] whitespace-nowrap">
-                          {evt.model}
-                        </td>
-                        <td className="py-2.5 px-4 whitespace-nowrap">
-                          {evt.success ? (
-                            <span className="inline-flex items-center gap-1 text-[#166534] font-semibold">
-                              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              Success
-                            </span>
-                          ) : (
-                            <span
-                              title={evt.errorMessage || 'Execution failed'}
-                              className="inline-flex items-center gap-1 text-[#9E1B24] font-semibold"
-                            >
-                              <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                              Failed
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-4 whitespace-nowrap">
-                          {evt.firewallPassed !== false ? (
-                            <span className="inline-flex items-center gap-1 text-[#166534] font-medium">
-                              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                              Clean
-                            </span>
-                          ) : (
-                            <span
-                              title={evt.firewallFlags?.join(', ') || 'Firewall flagged'}
-                              className="inline-flex items-center gap-1 text-[#9E1B24] font-medium"
-                            >
-                              <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
-                              Flagged
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[#161514] whitespace-nowrap">
-                          {formatLatency(evt.durationMs)}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[#57534E] whitespace-nowrap">
-                          {evt.promptTokens.toLocaleString()} /{' '}
-                          {evt.completionTokens.toLocaleString()}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-[#161514] whitespace-nowrap">
-                          {evt.totalTokens.toLocaleString()}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
-        </>
-      )}
-    </section>
-  );
-}
-
-interface LatencySparklineProps {
-  points: AgentLatencyPoint[];
-  hoveredIdx: number | null;
-  onHover: (idx: number | null) => void;
-}
-
-function LatencySparkline({ points, hoveredIdx, onHover }: LatencySparklineProps) {
-  const width = 560;
-  const height = 156;
-  const padLeft = 48;
-  const padRight = 18;
-  const padTop = 16;
-  const padBottom = 26;
-
-  const plotW = width - padLeft - padRight;
-  const plotH = height - padTop - padBottom;
-
-  const maxVal = Math.max(...points.map((p) => p.durationMs), 200);
-  const yCeiling = Math.ceil(maxVal * 1.15);
-
-  const coords = points.map((p, idx) => {
-    const x =
-      points.length === 1
-        ? padLeft + plotW / 2
-        : padLeft + (idx / (points.length - 1)) * plotW;
-    const y = padTop + plotH - (p.durationMs / yCeiling) * plotH;
-    return { x, y, point: p, idx };
-  });
-
-  const polylineStr = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
-  const areaStr =
-    coords.length > 1
-      ? `${padLeft},${padTop + plotH} ${polylineStr} ${coords[coords.length - 1].x.toFixed(1)},${padTop + plotH}`
-      : '';
-
-  const gridLines = [0, 0.5, 1];
-
-  return (
-    <div className="w-full border border-[#E5E1DA] bg-[#FCFBF9] rounded-md p-2">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-40 overflow-visible"
-        role="img"
-        aria-label="Agent request latency trend chart"
-      >
-        {/* Horizontal Gridlines & Y-Axis Labels */}
-        {gridLines.map((ratio) => {
-          const y = padTop + plotH * (1 - ratio);
-          const labelVal = Math.round(yCeiling * ratio);
-          return (
-            <g key={ratio}>
-              <line
-                x1={padLeft}
-                x2={width - padRight}
-                y1={y}
-                y2={y}
-                stroke="#E5E1DA"
-                strokeDasharray={ratio === 0 ? undefined : '3 3'}
-                strokeWidth="1"
-              />
-              <text
-                x={padLeft - 8}
-                y={y + 3.5}
-                textAnchor="end"
-                className="fill-[#78716C] font-mono text-[10px]"
-              >
-                {labelVal >= 1000 ? `${(labelVal / 1000).toFixed(1)}s` : `${labelVal}ms`}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Area Fill */}
-        {areaStr && <polygon points={areaStr} fill="#9E1B24" fillOpacity="0.06" />}
-
-        {/* Trend Line */}
-        {coords.length > 1 && (
-          <polyline
-            fill="none"
-            stroke="#161514"
-            strokeWidth="2"
-            strokeLinejoin="round"
-            strokeLinecap="round"
-            points={polylineStr}
-          />
-        )}
-
-        {/* Data Points */}
-        {coords.map(({ x, y, point, idx }) => {
-          const isHovered = hoveredIdx === idx;
-          const fill = point.success ? '#166534' : '#9E1B24';
-          return (
-            <g
-              key={`${point.timestamp}_${idx}`}
-              onMouseEnter={() => onHover(idx)}
-              onMouseLeave={() => onHover(null)}
-              className="cursor-pointer"
-            >
-              <circle cx={x} cy={y} r={12} fill="transparent" />
-              <circle
-                cx={x}
-                cy={y}
-                r={isHovered ? 5.5 : 3.5}
-                fill={fill}
-                stroke="#FFFFFF"
-                strokeWidth="1.5"
-              />
-              {(idx === 0 || idx === coords.length - 1 || isHovered) && (
-                <text
-                  x={x}
-                  y={height - 6}
-                  textAnchor={
-                    idx === 0 && coords.length > 1
-                      ? 'start'
-                      : idx === coords.length - 1 && coords.length > 1
-                        ? 'end'
-                        : 'middle'
-                  }
-                  className="fill-[#78716C] font-mono text-[9.5px]"
-                >
-                  #{idx + 1}
-                </text>
-              )}
-            </g>
-          );
-        })}
-      </svg>
-    </div>
-  );
-}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#9E1B24
