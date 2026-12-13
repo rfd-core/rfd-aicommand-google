@@ -1,43 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  collection,
-  deleteDoc,
-  doc,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  updateDoc,
-} from 'firebase/firestore';
-import {
-  ArrowRight,
   Check,
   CheckCircle2,
   Copy,
   GitBranch,
   Loader2,
-  Lock,
-  LogOut,
   Play,
   ShieldAlert,
   ShieldCheck,
   Trash2,
   XCircle,
 } from 'lucide-react';
-import {
-  auth,
-  BOOTSTRAPPED_ADMIN_EMAIL,
-  db,
-  handleFirestoreError,
-  onAuthStateChanged,
-  OperationType,
-  signInWithGoogle,
-  signOutOperator,
-  User,
-} from '../lib/firebase';
 import { AgentPerformanceDashboard } from './AgentPerformanceDashboard';
 import { AgentRegistryPanel } from './AgentRegistryPanel';
+
+const OPERATOR_ID = 'rfd-sovereign-operator';
+const OPERATOR_EMAIL = 'command@redfeatherdynasty.com';
 
 interface AgentMeta {
   name: string;
@@ -79,8 +57,8 @@ interface AgentRunRecord {
   steps?: PersistedStep[];
   firewallPassed: boolean;
   reviewNotes?: string;
-  createdAt?: Timestamp | null;
-  updatedAt?: Timestamp | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }
 
 type ConsoleMode = 'single' | 'pipeline';
@@ -98,20 +76,27 @@ function clampString(value: string, maxLen: number): string {
   return clean.length <= maxLen ? clean : `${clean.slice(0, maxLen - 3)}...`;
 }
 
-function sanitizeForFirestore(value: unknown, depth = 0): unknown {
+function getSovereignHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const agentSecret = import.meta.env.VITE_RFD_AGENT_SECRET as string | undefined;
+  if (agentSecret) headers['X-RFD-Agent-Secret'] = agentSecret;
+  return headers;
+}
+
+function sanitizeRunData(value: unknown, depth = 0): unknown {
   if (depth > 8) return String(value);
   if (value === null || value === undefined) return '';
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.slice(0, 50).map((item) => sanitizeForFirestore(item, depth + 1));
+    return value.slice(0, 50).map((item) => sanitizeRunData(item, depth + 1));
   }
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (v !== undefined) {
-        out[k] = sanitizeForFirestore(v, depth + 1);
+        out[k] = sanitizeRunData(v, depth + 1);
       }
     }
     return out;
@@ -120,11 +105,6 @@ function sanitizeForFirestore(value: unknown, depth = 0): unknown {
 }
 
 export function AgentCommandConsole() {
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState('');
-
   const [agents, setAgents] = useState<AgentMeta[]>([]);
   const [pipelines, setPipelines] = useState<PipelinePreset[]>([]);
   const [catalogError, setCatalogError] = useState('');
@@ -146,28 +126,20 @@ export function AgentCommandConsole() {
   const [executionError, setExecutionError] = useState('');
 
   const [runs, setRuns] = useState<AgentRunRecord[]>([]);
-  const [runsLoading, setRunsLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState<RunFilter>('all');
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [reviewNoteDraft, setReviewNoteDraft] = useState<string>('');
-  const [reviewBusy, setReviewBusy] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // 1. Track Firebase Authentication state
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-    });
-    return () => unsubscribe();
-  }, []);
-
-  // 2. Load registered worker agents and pipeline presets from server.ts
+  // Load registered worker agents and pipeline presets from server.ts.
   useEffect(() => {
     let active = true;
     async function loadCatalog() {
       try {
-        const res = await fetch('/api/agents');
+        const res = await fetch('/api/agents', {
+          credentials: 'include',
+          headers: getSovereignHeaders(),
+        });
         const payload = (await res.json()) as {
           ok: boolean;
           agents?: AgentMeta[];
@@ -202,51 +174,6 @@ export function AgentCommandConsole() {
     };
   }, []);
 
-  // 3. Subscribe to persisted agentRuns in Firestore only for the verified authorized operator
-  useEffect(() => {
-    if (
-      !authReady ||
-      !user ||
-      !user.emailVerified ||
-      user.email !== BOOTSTRAPPED_ADMIN_EMAIL
-    ) {
-      setRuns([]);
-      setRunsLoading(false);
-      return;
-    }
-
-    setRunsLoading(true);
-    const runsRef = collection(db, 'agentRuns');
-    const runsQuery = query(runsRef);
-
-    const unsubscribe = onSnapshot(
-      runsQuery,
-      (snapshot) => {
-        const nextRuns: AgentRunRecord[] = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<AgentRunRecord, 'id'>),
-        }));
-        nextRuns.sort((a, b) => {
-          const aTime = a.createdAt?.toMillis?.() ?? 0;
-          const bTime = b.createdAt?.toMillis?.() ?? 0;
-          return bTime - aTime;
-        });
-        setRuns(nextRuns);
-        setRunsLoading(false);
-        setSelectedRunId((prev) => {
-          if (prev && nextRuns.some((r) => r.id === prev)) return prev;
-          return nextRuns[0]?.id ?? null;
-        });
-      },
-      (error) => {
-        setRunsLoading(false);
-        handleFirestoreError(error, OperationType.LIST, 'agentRuns');
-      }
-    );
-
-    return () => unsubscribe();
-  }, [authReady, user]);
-
   const activeAgentMeta = useMemo(
     () => agents.find((a) => a.name === selectedAgentName) ?? agents[0],
     [agents, selectedAgentName]
@@ -270,27 +197,6 @@ export function AgentCommandConsole() {
   useEffect(() => {
     setReviewNoteDraft(selectedRun?.reviewNotes ?? '');
   }, [selectedRun?.id, selectedRun?.reviewNotes]);
-
-  const handleGoogleLogin = async () => {
-    setAuthError('');
-    setAuthLoading(true);
-    try {
-      await signInWithGoogle();
-    } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'Google Sign-In could not be completed. Please allow popups and try again.'
-      );
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    await signOutOperator();
-    setSelectedRunId(null);
-  };
 
   const handleSelectAgent = (agent: AgentMeta) => {
     setConsoleMode('single');
@@ -318,7 +224,6 @@ export function AgentCommandConsole() {
   };
 
   const handleExecute = async () => {
-    if (!user || !user.email) return;
     const trimmedPrompt = directivePrompt.trim();
     if (!trimmedPrompt) {
       setExecutionError('Enter a directive or select a preset before running.');
@@ -333,14 +238,11 @@ export function AgentCommandConsole() {
     setIsExecuting(true);
 
     try {
-      const idToken = await user.getIdToken();
       if (consoleMode === 'single') {
         const res = await fetch(`/api/agents/${encodeURIComponent(selectedAgentName)}/run`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
+          credentials: 'include',
+          headers: getSovereignHeaders(),
           body: JSON.stringify({ prompt: trimmedPrompt }),
         });
         const data = (await res.json()) as {
@@ -357,33 +259,32 @@ export function AgentCommandConsole() {
           throw new Error(data.error || 'Worker agent execution failed.');
         }
 
+        const result = data.result;
         const runId = makeSafeDocId('run');
-        const path = `agentRuns/${runId}`;
-        try {
-          await setDoc(doc(db, 'agentRuns', runId), {
-            ownerId: user.uid,
-            ownerEmail: user.email,
-            agentName: data.result.agentName,
+        const now = new Date().toISOString();
+        setRuns((prev) => [
+          {
+            id: runId,
+            ownerId: OPERATOR_ID,
+            ownerEmail: OPERATOR_EMAIL,
+            agentName: result.agentName,
             mode: 'single',
             prompt: clampString(trimmedPrompt, 2000),
             status: 'pending_approval',
-            summary: clampString(data.result.summary, 1000),
-            output: sanitizeForFirestore(data.result.output) as Record<string, unknown>,
-            firewallPassed: Boolean(data.result.firewallPassed),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          setSelectedRunId(runId);
-        } catch (fsErr) {
-          handleFirestoreError(fsErr, OperationType.CREATE, path);
-        }
+            summary: clampString(result.summary, 1000),
+            output: sanitizeRunData(result.output) as Record<string, unknown>,
+            firewallPassed: Boolean(result.firewallPassed),
+            createdAt: now,
+            updatedAt: now,
+          },
+          ...prev,
+        ]);
+        setSelectedRunId(runId);
       } else {
         const res = await fetch('/api/agents/pipeline/run', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
+          credentials: 'include',
+          headers: getSovereignHeaders(),
           body: JSON.stringify({
             prompt: trimmedPrompt,
             pipelineId: useCustomChain ? undefined : selectedPipelineId,
@@ -406,41 +307,42 @@ export function AgentCommandConsole() {
           throw new Error(data.error || 'Revenue Coordinator pipeline failed.');
         }
 
+        const pipeline = data.pipeline;
         const runId = makeSafeDocId('pipe');
-        const path = `agentRuns/${runId}`;
-        const boundedSteps = data.pipeline.steps.slice(0, 10).map((s) => ({
+        const boundedSteps = pipeline.steps.slice(0, 10).map((s) => ({
           stepNumber: s.stepNumber,
           agentName: s.agentName,
           displayName: s.displayName,
           durationMs: s.durationMs,
           summary: clampString(s.summary, 400),
           firewallPassed: Boolean(s.firewallPassed),
-          output: sanitizeForFirestore(s.output) as Record<string, unknown>,
+          output: sanitizeRunData(s.output) as Record<string, unknown>,
         }));
 
-        try {
-          await setDoc(doc(db, 'agentRuns', runId), {
-            ownerId: user.uid,
-            ownerEmail: user.email,
+        const now = new Date().toISOString();
+        setRuns((prev) => [
+          {
+            id: runId,
+            ownerId: OPERATOR_ID,
+            ownerEmail: OPERATOR_EMAIL,
             agentName: 'revenuePipeline',
             mode: 'pipeline',
             prompt: clampString(trimmedPrompt, 2000),
             status: 'pending_approval',
-            summary: clampString(data.pipeline.summary, 1000),
-            output: sanitizeForFirestore({
-              pipelineName: data.pipeline.pipelineName,
-              popCustomsPayload: data.pipeline.popCustomsPayload,
-              finalRecommendations: data.pipeline.finalRecommendations,
+            summary: clampString(pipeline.summary, 1000),
+            output: sanitizeRunData({
+              pipelineName: pipeline.pipelineName,
+              popCustomsPayload: pipeline.popCustomsPayload,
+              finalRecommendations: pipeline.finalRecommendations,
             }) as Record<string, unknown>,
             steps: boundedSteps,
-            firewallPassed: Boolean(data.pipeline.firewallPassed),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          setSelectedRunId(runId);
-        } catch (fsErr) {
-          handleFirestoreError(fsErr, OperationType.CREATE, path);
-        }
+            firewallPassed: Boolean(pipeline.firewallPassed),
+            createdAt: now,
+            updatedAt: now,
+          },
+          ...prev,
+        ]);
+        setSelectedRunId(runId);
       }
     } catch (err) {
       setExecutionError(err instanceof Error ? err.message : String(err));
@@ -449,38 +351,30 @@ export function AgentCommandConsole() {
     }
   };
 
-  const handleDecision = async (run: AgentRunRecord, decision: 'approved' | 'rejected') => {
-    setReviewBusy(true);
-    const path = `agentRuns/${run.id}`;
-    try {
-      await updateDoc(doc(db, 'agentRuns', run.id), {
-        status: decision,
-        reviewNotes: clampString(
-          reviewNoteDraft ||
-            (decision === 'approved'
-              ? 'Approved for CCR LLC commercial release.'
-              : 'Rejected — revise brief before commercial release.'),
-          1000
-        ),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
-    } finally {
-      setReviewBusy(false);
-    }
+  const handleDecision = (run: AgentRunRecord, decision: 'approved' | 'rejected') => {
+    setRuns((prev) =>
+      prev.map((item) =>
+        item.id === run.id
+          ? {
+              ...item,
+              status: decision,
+              reviewNotes: clampString(
+                reviewNoteDraft ||
+                  (decision === 'approved'
+                    ? 'Approved for CCR LLC commercial release.'
+                    : 'Rejected — revise brief before commercial release.'),
+                1000
+              ),
+              updatedAt: new Date().toISOString(),
+            }
+          : item
+      )
+    );
   };
 
-  const handleDeleteRun = async (runId: string) => {
-    const path = `agentRuns/${runId}`;
-    try {
-      await deleteDoc(doc(db, 'agentRuns', runId));
-      if (selectedRunId === runId) {
-        setSelectedRunId(null);
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, path);
-    }
+  const handleDeleteRun = (runId: string) => {
+    setRuns((prev) => prev.filter((run) => run.id !== runId));
+    if (selectedRunId === runId) setSelectedRunId(null);
   };
 
   const handleCopyJson = async (run: AgentRunRecord) => {
@@ -507,79 +401,6 @@ export function AgentCommandConsole() {
     }
   };
 
-  // Loading auth state
-  if (!authReady) {
-    return (
-      <main className="max-w-7xl mx-auto px-6 py-20 flex items-center justify-center">
-        <div className="inline-flex items-center gap-2.5 text-sm text-[#57534E]">
-          <Loader2 className="w-4 h-4 animate-spin text-[#9E1B24]" />
-          <span>Verifying operator session...</span>
-        </div>
-      </main>
-    );
-  }
-
-  // Firebase Google Sign-In Gate
-  if (!user) {
-    return (
-      <main className="max-w-7xl mx-auto px-6 py-16">
-        <div className="max-w-xl mx-auto bg-white border border-[#E5E1DA] rounded-lg p-8 sm:p-10 space-y-6">
-          <div className="space-y-3">
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-[#9E1B24]">
-              <Lock className="w-3.5 h-3.5" />
-              <span>Firebase Google Authentication Gate</span>
-            </div>
-            <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#161514]">
-              Red Feather Dynasty Agent Command Console
-            </h1>
-            <p className="text-sm text-[#44403C] leading-relaxed">
-              Sign in with your verified Google account to trigger, monitor, and approve outputs
-              from all 8 CCR LLC headless worker agents and run multi-agent Revenue Coordinator
-              chains into PopCustoms.
-            </p>
-          </div>
-
-          <div className="border-t border-b border-[#F0ECE4] py-4 grid grid-cols-2 gap-4 text-xs text-[#57534E]">
-            <div>
-              <span className="font-mono font-semibold text-[#161514] block">8 Headless Workers</span>
-              <span>DTF, Conversion, Revenue Router, Layer 2, Strategy, Web3, Media, Archives</span>
-            </div>
-            <div>
-              <span className="font-mono font-semibold text-[#161514] block">Approval Ledger</span>
-              <span>Firestore-backed run history with Layer 3 Zero-Firewall-Leak auditing</span>
-            </div>
-          </div>
-
-          {authError && (
-            <p role="alert" className="text-xs font-medium text-[#9E1B24]">
-              {authError}
-            </p>
-          )}
-
-          <button
-            type="button"
-            disabled={authLoading}
-            onClick={handleGoogleLogin}
-            className="w-full inline-flex items-center justify-center gap-2.5 px-5 py-3 text-sm font-semibold text-white bg-[#9E1B24] hover:bg-[#84151D] disabled:opacity-60 rounded-md transition-colors cursor-pointer"
-          >
-            {authLoading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Connecting Google Account...</span>
-              </>
-            ) : (
-              <>
-                <span>Sign In With Google to Enter Command Hub</span>
-                <ArrowRight className="w-4 h-4" />
-              </>
-            )}
-          </button>
-        </div>
-      </main>
-    );
-  }
-
-  const isAdminOperator = user.email === BOOTSTRAPPED_ADMIN_EMAIL;
   const pendingCount = runs.filter((r) => r.status === 'pending_approval').length;
   const approvedCount = runs.filter((r) => r.status === 'approved').length;
 
@@ -593,7 +414,7 @@ export function AgentCommandConsole() {
             <span aria-hidden="true">/</span>
             <span>CCR LLC &amp; Red Feather Dynasty</span>
             <span aria-hidden="true">/</span>
-            <span className="font-mono text-[#161514]">{user.email}</span>
+            <span className="font-mono text-[#161514]">{OPERATOR_EMAIL}</span>
           </div>
           <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#161514]">
             Agent Command Console
@@ -619,14 +440,6 @@ export function AgentCommandConsole() {
               {approvedCount}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#44403C] bg-white border border-[#D6D3CD] hover:border-[#161514] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
-          </button>
         </div>
       </div>
 
@@ -694,10 +507,9 @@ export function AgentCommandConsole() {
       )}
 
       {consoleSection === 'registry' ? (
-        <AgentRegistryPanel user={user} />
+        <AgentRegistryPanel />
       ) : consoleSection === 'performance' ? (
         <AgentPerformanceDashboard
-          user={user}
           onOpenExecution={(workerModule) => {
             const found = agents.find((a) => a.name === workerModule);
             if (found) {
@@ -923,7 +735,7 @@ export function AgentCommandConsole() {
 
             <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
               <span className="text-xs text-[#57534E]">
-                Outputs persist automatically to Firestore for operator approval.
+                Outputs stay in this browser session for operator review.
               </span>
               <button
                 type="button"
@@ -960,7 +772,7 @@ export function AgentCommandConsole() {
                   Execution Ledger &amp; Approval Queue
                 </h2>
                 <p className="text-xs text-[#57534E]">
-                  Live Firestore ledger for {isAdminOperator ? 'all CCR LLC runs' : 'your runs'}
+                  Current-session run ledger
                 </p>
               </div>
 
@@ -989,12 +801,7 @@ export function AgentCommandConsole() {
               </div>
             </div>
 
-            {runsLoading ? (
-              <div className="p-8 text-center text-xs text-[#57534E] inline-flex items-center justify-center w-full gap-2">
-                <Loader2 className="w-4 h-4 animate-spin text-[#9E1B24]" />
-                <span>Syncing execution ledger...</span>
-              </div>
-            ) : filteredRuns.length === 0 ? (
+            {filteredRuns.length === 0 ? (
               <div className="p-10 text-center space-y-2">
                 <p className="text-sm font-semibold text-[#161514]">No runs recorded yet.</p>
                 <p className="text-xs text-[#57534E] max-w-md mx-auto">
@@ -1163,16 +970,13 @@ export function AgentCommandConsole() {
                     maxLength={1000}
                     value={reviewNoteDraft}
                     onChange={(e) => setReviewNoteDraft(e.target.value)}
-                    disabled={selectedRun.status !== 'pending_approval' && !isAdminOperator}
                     placeholder="Add operator approval notes (e.g., Ready for PopCustoms Batch 02 push)..."
                     className="flex-1 px-3 py-2 text-xs bg-white border border-[#D6D3CD] rounded-md focus:outline-none focus:ring-2 focus:ring-[#9E1B24] disabled:bg-[#F7F5F2]"
                   />
 
-                  {(selectedRun.status === 'pending_approval' || isAdminOperator) && (
-                    <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        disabled={reviewBusy}
                         onClick={() => handleDecision(selectedRun, 'approved')}
                         className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#166534] hover:bg-[#14532D] disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
@@ -1181,15 +985,13 @@ export function AgentCommandConsole() {
                       </button>
                       <button
                         type="button"
-                        disabled={reviewBusy}
                         onClick={() => handleDecision(selectedRun, 'rejected')}
                         className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#9E1B24] bg-white border border-[#9E1B24] hover:bg-[#FDF8F8] disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <XCircle className="w-3.5 h-3.5" />
                         <span>Reject</span>
                       </button>
-                    </div>
-                  )}
+                  </div>
                 </div>
 
                 {selectedRun.status !== 'pending_approval' && (

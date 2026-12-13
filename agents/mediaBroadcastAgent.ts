@@ -18,7 +18,7 @@ import {
   VERIFIED_MESH_DOMAINS,
   WorkstationConfig,
 } from '../server/agentRegistry.ts';
-import { requireVerifiedOperator } from '../server/firebaseAuthMiddleware.ts';
+import { requireVerifiedOperator } from '../server/accessMiddleware.ts';
 import { auditLayer3Firewall, generateStructuredAgentJson } from './geminiClient';
 import { AgentExecutionResult, AgentMetadata, AgentRunInput, WorkerAgent } from './types';
 

@@ -108,7 +108,6 @@ interface AdminMetricsResponse {
 }
 
 export interface AgentPerformanceDashboardProps {
-  user?: unknown;
   onOpenExecution?: (workerModule: string) => void;
 }
 
@@ -260,7 +259,7 @@ export function AgentPerformanceDashboard({
         const headers = getSovereignHeaders();
         const res = await fetch(
           `/api/admin/metrics?window=${encodeURIComponent(timeWindow)}`,
-          { headers }
+          { credentials: 'include', headers }
         );
         const data = (await res.json()) as AdminMetricsResponse;
         if (!res.ok || !data.ok || !data.overview || !Array.isArray(data.agents)) {
@@ -311,6 +310,7 @@ export function AgentPerformanceDashboard({
         `/api/agents/${encodeURIComponent(agent.workerModule)}/run`,
         {
           method: 'POST',
+          credentials: 'include',
           headers,
           body: JSON.stringify({ prompt }),
         }
@@ -712,4 +712,78 @@ export function AgentPerformanceDashboard({
                   type="button"
                   disabled={probingAgentId !== null}
                   onClick={() => void handleRunLiveProbe(firstProbeTarget)}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#9E1B24
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#9E1B24] hover:bg-[#84151D] disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {probingAgentId === firstProbeTarget.agentId ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Probing {firstProbeTarget.agentName}...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Run Live Diagnostic Probe</span>
+                    </>
+                  )}
+                </button>
+                {onOpenExecution && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenExecution(firstProbeTarget.workerModule)}
+                    className="px-3.5 py-2 text-xs font-semibold text-[#44403C] bg-[#F7F5F2] border border-[#D6D3CD] hover:border-[#161514] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Open Execution Console
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {filteredAgents.map((agent) => (
+              <article
+                key={agent.agentId}
+                className="bg-white border border-[#E5E1DA] rounded-lg p-5 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#161514]">{agent.agentName}</h3>
+                    <p className="font-mono text-[11px] text-[#78716C]">{agent.agentId}</p>
+                  </div>
+                  <span className="text-xs font-mono text-[#57534E]">
+                    {agent.successRate === null ? '—' : `${agent.successRate.toFixed(1)}% success`}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-[#57534E]">
+                  <span>{agent.totalRequests.toLocaleString()} requests</span>
+                  <span>Avg {formatLatency(agent.avgLatencyMs)}</span>
+                  <span>{formatCompactNumber(agent.totalTokens)} tokens</span>
+                  <span>{agent.nodeName}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={probingAgentId !== null}
+                    onClick={() => void handleRunLiveProbe(agent)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#9E1B24] hover:bg-[#84151D] disabled:opacity-60 rounded-md cursor-pointer"
+                  >
+                    {probingAgentId === agent.agentId ? 'Probing...' : 'Run Probe'}
+                  </button>
+                  {onOpenExecution && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenExecution(agent.workerModule)}
+                      className="px-3 py-1.5 text-xs font-semibold text-[#44403C] bg-[#F7F5F2] border border-[#D6D3CD] rounded-md cursor-pointer"
+                    >
+                      Open Worker
+                    </button>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

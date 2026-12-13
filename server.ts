@@ -14,7 +14,7 @@ import {
 } from './agents/index.ts';
 import { loadMetricsStore } from './server/agentMetrics.ts';
 import { loadAgentRegistryStore } from './server/agentRegistry.ts';
-import { requireVerifiedOperator } from './server/firebaseAuthMiddleware.ts';
+import { requireVerifiedOperator } from './server/accessMiddleware.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,9 +25,10 @@ async function startServer() {
   loadMetricsStore();
 
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const PORT = Number(process.env.PORT) || 8002;
 
   app.use(express.json({ limit: '2mb' }));
+  app.use('/api', requireVerifiedOperator);
 
   // 1. Mount Media Broadcast & Admin Workstation/Instruction Router
   // Exposes: GET /api/manifest, POST /api/media/trigger, GET/POST /api/admin/agents,

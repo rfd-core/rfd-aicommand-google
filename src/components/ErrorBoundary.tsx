@@ -45,7 +45,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         };
         if (maybeJson && maybeJson.error) {
           parsedError = `${maybeJson.error}${
-            maybeJson.operationType ? ` (${maybeJson.operationType} on ${maybeJson.path ?? 'Firestore'})` : ''
+            maybeJson.operationType
+              ? ` (${maybeJson.operationType} on ${maybeJson.path ?? 'backend service'})`
+              : ''
           }`;
         }
       } catch {
