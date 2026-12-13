@@ -51,10 +51,6 @@ export interface MasterNodeBroadcast {
   updatedAt: string;
 }
 
-export interface AgentRegistryPanelProps {
-  user?: unknown;
-}
-
 const ENVIRONMENT_OPTIONS: WorkstationEnvironment[] = [
   'RFD_CLOUD_CORE',
   'OVH_BAREMETAL',
@@ -115,7 +111,7 @@ function isWorkstationDirty(draft: WorkstationDraft, saved: WorkstationConfig): 
   );
 }
 
-export function AgentRegistryPanel(_props: AgentRegistryPanelProps) {
+export function AgentRegistryPanel() {
   const [agents, setAgents] = useState<RegisteredAgentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -175,7 +171,7 @@ export function AgentRegistryPanel(_props: AgentRegistryPanelProps) {
     setError('');
     try {
       const headers = getSovereignHeaders();
-      const res = await fetch('/api/admin/agents', { headers });
+      const res = await fetch('/api/admin/agents', { credentials: 'include', headers });
       const data = (await res.json()) as {
         ok: boolean;
         agents?: RegisteredAgentRecord[];
@@ -242,6 +238,7 @@ export function AgentRegistryPanel(_props: AgentRegistryPanelProps) {
       const headers = getSovereignHeaders();
       const res = await fetch('/api/admin/broadcast', {
         method: 'PUT',
+        credentials: 'include',
         headers,
         body: JSON.stringify(
           resetToDefault ? { resetToDefault: true } : { directive: broadcastDraft }
@@ -281,6 +278,7 @@ export function AgentRegistryPanel(_props: AgentRegistryPanelProps) {
         `/api/admin/agents/${encodeURIComponent(agent.agentId)}/instructions`,
         {
           method: 'PUT',
+          credentials: 'include',
           headers,
           body: JSON.stringify(body),
         }
@@ -324,6 +322,7 @@ export function AgentRegistryPanel(_props: AgentRegistryPanelProps) {
         `/api/admin/agents/${encodeURIComponent(agent.agentId)}/workstation`,
         {
           method: 'PUT',
+          credentials: 'include',
           headers,
           body: JSON.stringify({
             workstation: {
@@ -375,6 +374,7 @@ export function AgentRegistryPanel(_props: AgentRegistryPanelProps) {
         .filter(Boolean);
       const res = await fetch('/api/admin/agents', {
         method: 'POST',
+        credentials: 'include',
         headers,
         body: JSON.stringify({
           agentId: newAgentId.trim(),
@@ -643,4 +643,104 @@ export function AgentRegistryPanel(_props: AgentRegistryPanelProps) {
                 value={newAgentName}
                 onChange={(e) => setNewAgentName(e.target.value)}
                 placeholder="Edition 02 Fulfillment Worker"
-                className="w-full px-3 py-2 bg-white border border-[#D6D3CD] rounded-md focus:outline-none focus:ring-2
+                className="w-full px-3 py-2 bg-white border border-[#D6D3CD] rounded-md focus:outline-none focus:ring-2 focus:ring-[#9E1B24]"
+              />
+            </div>
+            <div>
+              <label htmlFor="new-agent-role" className="block font-medium text-[#44403C] mb-1">
+                Commercial Role
+              </label>
+              <input
+                id="new-agent-role"
+                type="text"
+                required
+                value={newRole}
+                onChange={(e) => setNewRole(e.target.value)}
+                placeholder="Describe this worker's role"
+                className="w-full px-3 py-2 bg-white border border-[#D6D3CD] rounded-md focus:outline-none focus:ring-2 focus:ring-[#9E1B24]"
+              />
+            </div>
+          </div>
+          <label className="block text-xs font-medium text-[#44403C]">
+            Initial System Instructions
+            <textarea
+              rows={4}
+              value={newInstructions}
+              onChange={(e) => setNewInstructions(e.target.value)}
+              className="mt-1 w-full px-3 py-2 font-mono text-xs bg-white border border-[#D6D3CD] rounded-md focus:outline-none focus:ring-2 focus:ring-[#9E1B24]"
+            />
+          </label>
+          {registerError && (
+            <p role="alert" className="text-xs font-medium text-[#9E1B24]">
+              {registerError}
+            </p>
+          )}
+          <div className="flex justify-end gap-3">
+            <button type="button" onClick={() => setShowRegisterForm(false)}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={registerBusy}
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#9E1B24] rounded-md disabled:opacity-60"
+            >
+              {registerBusy ? 'Registering...' : 'Register Agent'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {registerError && !showRegisterForm && (
+        <p role="alert" className="text-xs font-medium text-[#9E1B24]">
+          {registerError}
+        </p>
+      )}
+      {error && (
+        <div role="alert" className="p-4 bg-[#FDF8F8] border border-[#9E1B24]/30 rounded-lg text-xs text-[#9E1B24]">
+          {error}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {loading && agents.length === 0 ? (
+          <p className="text-xs text-[#57534E]">Loading registered agents...</p>
+        ) : filteredAgents.map((agent) => (
+          <article
+            key={agent.agentId}
+            className="bg-white border border-[#E5E1DA] rounded-lg p-5 space-y-3"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[#161514]">{agent.agentName}</h3>
+                <p className="font-mono text-[11px] text-[#9E1B24]">{agent.agentId}</p>
+                <p className="text-xs text-[#57534E] mt-1">{agent.role}</p>
+              </div>
+              <span className="text-xs font-mono text-[#57534E]">
+                {agent.workstation.status}
+              </span>
+            </div>
+            <textarea
+              aria-label={`System instructions for ${agent.agentName}`}
+              rows={4}
+              value={instructionDrafts[agent.agentId] ?? agent.systemInstructions}
+              onChange={(e) =>
+                setInstructionDrafts((prev) => ({ ...prev, [agent.agentId]: e.target.value }))
+              }
+              className="w-full p-3 font-mono text-xs bg-[#F7F5F2] border border-[#D6D3CD] rounded-md"
+            />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={savingInstructionId === agent.agentId}
+                onClick={() => void handleSaveInstructions(agent)}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-[#161514] rounded-md disabled:opacity-60"
+              >
+                {savingInstructionId === agent.agentId ? 'Saving...' : 'Save Instructions'}
+              </button>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
