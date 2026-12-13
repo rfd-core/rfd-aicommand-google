@@ -25,7 +25,7 @@ async function startServer() {
   loadMetricsStore();
 
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const PORT = Number(process.env.PORT) || 8002;
 
   app.use(express.json({ limit: '2mb' }));
   app.use('/api', requireVerifiedOperator);

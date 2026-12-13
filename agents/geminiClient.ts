@@ -77,6 +77,12 @@ interface StructuredCallOptions {
   model?: string;
 }
 
+interface OllamaChatResponse {
+  message?: { content?: string };
+  prompt_eval_count?: number;
+  eval_count?: number;
+}
+
 export async function generateStructuredAgentJson<T extends Record<string, unknown>>(
   options: StructuredCallOptions
 ): Promise<{
@@ -96,8 +102,6 @@ export async function generateStructuredAgentJson<T extends Record<string, unkno
     assignedChannels: string[];
   };
 }> {
-  const ai = getGeminiClient();
-
   let effectiveInstruction = options.systemInstruction;
   let effectiveModel = options.model ?? DEFAULT_AGENT_MODEL;
   let nodeEnvelope: NodeInteropEnvelope | undefined;
@@ -135,11 +139,23 @@ export async function generateStructuredAgentJson<T extends Record<string, unkno
           music: STANDARD_PRODUCTION_CREDITS.music,
         },
       };
-      if (ws.primaryModel.startsWith('gemini-')) {
-        effectiveModel = ws.primaryModel;
+      if (ws.primaryModel.trim()) {
+        effectiveModel = ws.primaryModel.trim();
       }
     }
   }
+
+  const configuredOllamaModel = process.env.OLLAMA_MODEL?.trim();
+  const ollamaModel = configuredOllamaModel
+    ? configuredOllamaModel
+    : effectiveModel.startsWith('ollama:')
+      ? effectiveModel.slice('ollama:'.length)
+      : effectiveModel.startsWith('gemini-')
+        ? undefined
+        : effectiveModel;
+  if (ollamaModel) effectiveModel = ollamaModel;
+  const ollamaUrl =
+    process.env.OLLAMA_URL?.trim() || 'http://127.0.0.1:11434/api/chat';
 
   const startedAt = Date.now();
 
@@ -159,17 +175,59 @@ export async function generateStructuredAgentJson<T extends Record<string, unkno
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await ai.models.generateContent({
-        model: effectiveModel,
-        contents: fullContents,
-        config: {
-          systemInstruction: `${effectiveInstruction}\n\n${LAYER3_COMMERCIAL_MANDATE}`,
-          responseMimeType: 'application/json',
-          responseSchema: options.responseSchema,
-        },
-      });
+      let rawText: string;
+      let promptTokens = 0;
+      let completionTokens = 0;
+      let totalTokens = 0;
 
-      const rawText = (response.text ?? '').trim();
+      if (ollamaModel) {
+        const response = await fetch(ollamaUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: ollamaModel,
+            format: 'json',
+            stream: false,
+            messages: [
+              {
+                role: 'system',
+                content: `${effectiveInstruction}\n\n${LAYER3_COMMERCIAL_MANDATE}\nReturn JSON matching this schema: ${JSON.stringify(options.responseSchema)}`,
+              },
+              { role: 'user', content: fullContents },
+            ],
+          }),
+        });
+        if (!response.ok) {
+          throw new Error(`Ollama request failed with status ${response.status}.`);
+        }
+        const result = (await response.json()) as OllamaChatResponse;
+        rawText = (result.message?.content ?? '').trim();
+        promptTokens =
+          typeof result.prompt_eval_count === 'number' ? result.prompt_eval_count : 0;
+        completionTokens = typeof result.eval_count === 'number' ? result.eval_count : 0;
+        totalTokens = promptTokens + completionTokens;
+      } else {
+        const response = await getGeminiClient().models.generateContent({
+          model: effectiveModel,
+          contents: fullContents,
+          config: {
+            systemInstruction: `${effectiveInstruction}\n\n${LAYER3_COMMERCIAL_MANDATE}`,
+            responseMimeType: 'application/json',
+            responseSchema: options.responseSchema,
+          },
+        });
+        rawText = (response.text ?? '').trim();
+        const usage = response.usageMetadata;
+        promptTokens =
+          typeof usage?.promptTokenCount === 'number' ? usage.promptTokenCount : 0;
+        completionTokens =
+          typeof usage?.candidatesTokenCount === 'number' ? usage.candidatesTokenCount : 0;
+        totalTokens =
+          typeof usage?.totalTokenCount === 'number'
+            ? usage.totalTokenCount
+            : promptTokens + completionTokens;
+      }
+
       if (!rawText) {
         throw new Error('Model returned an empty structured JSON response.');
       }
@@ -177,16 +235,6 @@ export async function generateStructuredAgentJson<T extends Record<string, unkno
       const parsed = JSON.parse(rawText) as T;
       const durationMs = Date.now() - startedAt;
       const firewall = auditLayer3Firewall(parsed);
-
-      const usage = response.usageMetadata;
-      const promptTokens =
-        typeof usage?.promptTokenCount === 'number' ? usage.promptTokenCount : 0;
-      const completionTokens =
-        typeof usage?.candidatesTokenCount === 'number' ? usage.candidatesTokenCount : 0;
-      const totalTokens =
-        typeof usage?.totalTokenCount === 'number'
-          ? usage.totalTokenCount
-          : promptTokens + completionTokens;
 
       if (options.agentKey) {
         recordAgentExecutionMetric({
@@ -237,7 +285,7 @@ export async function generateStructuredAgentJson<T extends Record<string, unkno
   const errorMessage =
     lastError instanceof Error
       ? lastError.message
-      : `Gemini structured execution failed: ${String(lastError)}`;
+      : `Structured model execution failed: ${String(lastError)}`;
 
   if (options.agentKey) {
     recordAgentExecutionMetric({
